@@ -3,7 +3,8 @@
 //   OIDC_ISSUER        the platform's Pocket ID, as it writes itself in "iss"
 //   OIDC_AUDIENCE      the app's own Pocket ID client, whose tokens may use the files
 //   FILES_DIR          the volume they are kept on
-//   FILES_COLLECTIONS  what the app keeps, as JSON: { "<collection>": { "types": ["audio/wav", …] }, … }
+//   FILES_COLLECTIONS  what the app keeps, as JSON: { "<collection>": { "types": ["audio/wav", …], "keepDays": 30 }, … }
+//                      keepDays is optional: a file goes that many days after it was made, unless the person keeps it
 // Optional: PORT (8080)
 import http from "node:http";
 import { AccessError, PageAccess } from "./access.mjs";
@@ -45,6 +46,8 @@ export function createApp({ access, store, log = console }) {
 if (import.meta.url === `file://${process.argv[1]}`) {
   const settings = settingsFromEnv(), store = new FileStore(settings.dir, settings.collections);
   await store.start();
+  const purge = () => store.purge().catch((e) => console.error("purge failed", e));
+  purge(); setInterval(purge, 3600000).unref();
   const server = http.createServer(createApp({ access: new PageAccess(settings), store }));
   server.listen(settings.port, () => console.log(`files: ${Object.keys(settings.collections).join(", ")} (port ${settings.port})`));
   for (const s of ["SIGTERM", "SIGINT"]) process.on(s, () => server.close(() => process.exit(0)));

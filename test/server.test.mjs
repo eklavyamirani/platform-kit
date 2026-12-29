@@ -14,8 +14,8 @@ import { base, listen, startIdp } from "./idp.mjs";
 const quiet = { info() {}, warn() {}, error() {} };
 const COLLECTIONS = { takes: { types: ["audio/mp4", "audio/webm", "audio/ogg"] }, ear: { types: ["audio/wav"] } };
 let idp, app, url, dir, kept, now = Date.UTC(2026, 11, 29, 12);
-const start = async (o = {}) => {
-  kept = new FileStore(dir, COLLECTIONS, { keepFree: 0, now: () => now, log: quiet, ...o });
+const start = async ({ collections = COLLECTIONS, ...o } = {}) => {
+  kept = new FileStore(dir, collections, { keepFree: 0, now: () => now, log: quiet, ...o });
   await kept.start();
   return createApp({ access: new PageAccess({ issuer: idp.issuer, audience: "app" }), store: kept, log: quiet });
 };
@@ -188,6 +188,121 @@ test("pieces: limits count the whole file, and what has come of others", async (
   assert.equal((await call("PATCH", `/files/takes/${T + 3}?t=${T + 3}&size=9000000&from=0`, { body: Buffer.alloc(1048577) })).status, 413, "one piece is at most 1 MiB");
 });
 
+// ---------- Files that go after some days ----------
+const D = 86400000, NOW = now, RUN = `/files/runs/${NOW}`;
+const daily = (o = {}) => start({ collections: { ...COLLECTIONS, runs: { types: ["audio/mp4"], keepDays: 30 } }, ...o });
+const kept30 = async (sub) => (await list(sub)).files.map(({ id, kept, until }) => ({ id, kept, until }));
+
+test("a file goes when its days are over, from every answer at once and from the disk with the next purge", async () => {
+  handler = await daily();
+  try {
+    await call("PUT", `${RUN}?t=${NOW}`, { body: audio });
+    await call("PUT", `${TAKE}?t=${T}`, { body: audio });
+    assert.deepEqual(await kept30(), [{ id: String(T), kept: undefined, until: undefined }, { id: String(NOW), kept: undefined, until: NOW + 30 * D }], "only its own collection has days");
+    now = NOW + 30 * D - 1;
+    assert.equal(await kept.purge(), 0);
+    assert.equal((await call("GET", RUN)).status, 200, "the last moment");
+    now = NOW + 30 * D;
+    assert.equal((await call("GET", RUN)).status, 404);
+    assert.deepEqual((await list()).files.map((x) => x.id), [String(T)]);
+    assert.deepEqual((await list()).deleted, [], "no record: every copy's days are over by themselves");
+    assert.equal(onDisk().filter((f) => f.includes("runs")).length, 2, "still on the disk");
+    assert.equal(await kept.purge(), 1);
+    assert.deepEqual(onDisk().filter((f) => f.includes("runs")), []);
+    assert.equal((await call("GET", TAKE)).status, 200);
+    for (const [m, p] of [["PUT", `${RUN}?t=${NOW}`], ["PATCH", `${RUN}?t=${NOW}&size=5000&from=0`]]) assert.equal((await call(m, p, { body: audio })).status, 410, "a device's copy that comes later");
+    assert.deepEqual(onDisk().filter((f) => f.includes("runs")), []);
+  } finally { now = NOW; }
+});
+
+test("a kept file stays, and goes when it's no longer kept", async () => {
+  handler = await daily();
+  try {
+    await call("PUT", `${RUN}?t=${NOW}`, { body: audio, headers: { "X-File-Meta": encodeURIComponent('{"a":1}') } });
+    assert.deepEqual(await said(call("PUT", `${RUN}/kept`)), [200, { status: "ok", kept: true }]);
+    assert.deepEqual(await said(call("PUT", `${RUN}/kept`)), [200, { status: "ok", kept: true }], "again");
+    now = NOW + 400 * D;
+    assert.equal(await kept.purge(), 0);
+    handler = await daily(); // the server restarts
+    assert.deepEqual((await list()).files, [{ kind: "runs", id: String(NOW), t: NOW, type: "audio/mp4", bytes: 5000, stored: NOW, meta: { a: 1 }, kept: true }]);
+    assert.ok(Buffer.from(await (await call("GET", RUN)).arrayBuffer()).equals(audio));
+    now = NOW + 5 * D;
+    assert.deepEqual(await said(call("DELETE", `${RUN}/kept`)), [200, { status: "ok", until: NOW + 30 * D }]);
+    assert.deepEqual(await kept30(), [{ id: String(NOW), kept: undefined, until: NOW + 30 * D }], "its days count from when it was made");
+    await call("PUT", `${RUN}/kept`);
+    now = NOW + 400 * D;
+    await call("DELETE", `${RUN}/kept`);
+    assert.deepEqual((await list()).files, [], "gone at once when they are over already");
+    assert.equal(await kept.purge(), 1);
+  } finally { now = NOW; }
+});
+
+test("a file can be uploaded as kept, also after its days, whole or in pieces", async () => {
+  handler = await daily();
+  try {
+    await call("PUT", `${RUN}?t=${NOW}`, { body: audio });
+    now = NOW + 31 * D; // over, and the purge hasn't come yet
+    assert.equal((await call("PUT", `${RUN}?t=${NOW}&kept=1`, { body: audio })).status, 200);
+    const id = NOW + 1, p = (from, to) => call("PATCH", `/files/runs/${id}?t=${id}&size=5000&from=${from}&kept=1`, { body: audio.subarray(from, to) });
+    await p(0, 3000);
+    assert.deepEqual(await said(p(3000, 5000)), [200, { status: "ok", t: id }]);
+    assert.equal(await kept.purge(), 0);
+    assert.deepEqual(await kept30(), [NOW, id].map((x) => ({ id: String(x), kept: true, until: undefined })));
+    assert.ok(Buffer.from(await (await call("GET", RUN)).arrayBuffer()).equals(audio));
+  } finally { now = NOW; }
+});
+
+test("keeping: only one's own file, only where files have days, and not one that was deleted", async () => {
+  handler = await daily();
+  await call("PUT", `${RUN}?t=${NOW}`, { body: audio });
+  await call("PUT", `${TAKE}?t=${T}`, { body: audio });
+  for (const m of ["PUT", "DELETE"]) {
+    assert.equal((await call(m, `${RUN}/kept`, { sub: "user-2" })).status, 404);
+    assert.equal((await call(m, `${RUN}/kept`, { token: {} })).status, 401);
+    assert.equal((await call(m, `${TAKE}/kept`)).status, 404, "everything there is kept");
+    assert.equal((await call(m, "/files/runs/5/kept")).status, 404);
+    assert.equal((await call(m, "/files/runs/a.b/kept")).status, 404);
+    assert.equal((await call(m, `${RUN}/other`)).status, 404);
+  }
+  for (const m of ["GET", "POST", "PATCH"]) assert.equal((await call(m, `${RUN}/kept`)).status, 405);
+  assert.deepEqual(await kept30("user-2"), []);
+  await call("PUT", `${RUN}/kept`);
+  assert.equal((await call("DELETE", `${RUN}?t=${now}`)).status, 200, "a kept file can still be deleted");
+  assert.equal((await call("PUT", `${RUN}/kept`)).status, 404);
+  assert.deepEqual((await list()).deleted, [{ kind: "runs", id: String(NOW), t: now }]);
+  assert.equal(await kept.purge(), 0, "the record of a deletion isn't a file");
+});
+
+test("files past their days don't take up a person's space, and keeping one meanwhile wins over the purge", async () => {
+  handler = await daily({ maxPerson: 12000 });
+  try {
+    for (const i of [0, 1]) await call("PUT", `/files/runs/${NOW + i}?t=${NOW + i}`, { body: audio });
+    now = NOW + 31 * D;
+    assert.equal((await call("PUT", `/files/runs/${now}?t=${now}`, { body: audio })).status, 200);
+    await Promise.all([kept.purge(), call("PUT", `${RUN}?t=${NOW}&kept=1`, { body: audio })]);
+    await kept.purge();
+    assert.deepEqual((await kept30()).map((x) => x.id), [String(NOW), String(now)]);
+    assert.ok(Buffer.from(await (await call("GET", RUN)).arrayBuffer()).equals(audio));
+  } finally { now = NOW; }
+});
+
+test("a file that is kept while the purge waits its turn stays", async () => {
+  handler = await daily();
+  try {
+    await call("PUT", `${RUN}?t=${NOW}`, { body: audio });
+    now = NOW + 31 * D;
+    const who = { iss: idp.issuer, sub: "user-1" }, info = path.join(kept.person(who), "runs", `${NOW}.json`);
+    let purged;
+    await kept.change(who, async () => {
+      purged = kept.purge(); // finds it, and waits for this change
+      await new Promise((r) => setTimeout(r, 100));
+      fs.writeFileSync(info, JSON.stringify({ ...JSON.parse(fs.readFileSync(info, "utf8")), kept: true }));
+    });
+    assert.equal(await purged, 0);
+    assert.equal((await call("GET", RUN)).status, 200);
+  } finally { now = NOW; }
+});
+
 test("many changes to one file at once end with the newest", async () => {
   await Promise.all(Array.from({ length: 12 }, (_, i) => call("PUT", `/files/ear/69A?t=${((i * 7) % 12) + 1}`, { body: `v${((i * 7) % 12) + 1}`, type: "audio/wav" })));
   assert.equal(await (await call("GET", "/files/ear/69A")).text(), "v12");
@@ -229,6 +344,7 @@ test("it doesn't start on settings that are missing or make no sense", () => {
   assert.deepEqual(settingsFromEnv(env), { issuer: "https://id.test", audience: "app", dir: "/files", collections: COLLECTIONS, port: 8080 });
   for (const k of Object.keys(env)) assert.throws(() => settingsFromEnv({ ...env, [k]: "" }), new RegExp(k));
   assert.throws(() => settingsFromEnv({ ...env, FILES_COLLECTIONS: "takes" }), /isn't JSON/);
-  for (const c of [{}, null, { ".tmp": { types: ["audio/wav"] } }, { "a/b": { types: ["audio/wav"] } }, { takes: {} }, { takes: { types: [] } }, { takes: { types: ["audio/*"] } }, { takes: { types: "audio/wav" } }])
+  for (const c of [{}, null, { ".tmp": { types: ["audio/wav"] } }, { "a/b": { types: ["audio/wav"] } }, { takes: {} }, { takes: { types: [] } }, { takes: { types: ["audio/*"] } }, { takes: { types: "audio/wav" } },
+    ...[0, -1, 1.5, "30", null, NaN].map((keepDays) => ({ takes: { types: ["audio/wav"], keepDays } }))])
     assert.throws(() => new FileStore("/x", c), /collection/, JSON.stringify(c));
 });
