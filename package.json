@@ -1,0 +1,14 @@
+{
+  "name": "platform-kit",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Sign-in and private files for apps on the platform: a browser library and a storage server.",
+  "type": "module",
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "test": "npm run build && node --test test/*.test.mjs"
+  },
+  "dependencies": { "jose": "6.3.1" },
+  "devDependencies": { "playwright": "1.64.1" }
+}
