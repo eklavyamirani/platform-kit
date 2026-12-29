@@ -44,7 +44,9 @@ It needs all of these, and doesn't start without them:
 | `OIDC_ISSUER` | the platform's Pocket ID |
 | `OIDC_AUDIENCE` | the app's own Pocket ID client; other apps' tokens are refused |
 | `FILES_DIR` | the volume the files are kept on |
-| `FILES_COLLECTIONS` | what the app keeps: `{ "takes": { "types": ["audio/mp4"] } }` |
+| `FILES_COLLECTIONS` | what the app keeps: `{ "takes": { "types": ["audio/mp4"] }, "runs": { "types": ["audio/mp4"], "keepDays": 30 } }` |
+
+`keepDays` is optional. A file in such a collection goes that many days after it was made, unless the person keeps it: `PUT /files/<collection>/<id>/kept`, and `DELETE` lets its days count again. The browser library doesn't use this yet.
 
 Limits: 100 MiB a file, 5 GiB a person, and no uploads while the disk has less than 10 GiB free. Its image is `ghcr.io/eklavyamirani/platform-kit-files`, tagged by commit; on the platform an app gets it with a component `kind: files`, which fills in these settings. Run one copy per volume: a person's changes are put in order in memory. `server/store.mjs` lists the requests and says how files lie on the disk.
 
