@@ -5,7 +5,7 @@ Sign-in and private file storage for apps on the platform (`eklavyamirani/app-pl
 - **`browser/platform-kit.mjs`**: a library for the app's page. It signs people in with Pocket ID, keeps files on the device, and copies them to the server and the person's other devices. No framework, nothing to build in the app.
 - **`server/`**: the storage server. Each person reaches only their own files.
 
-Both come from [violin-practice-system](https://github.com/eklavyamirani/violin-practice-system), where they have been in use. **No app runs this copy yet**: the platform still needs a component that runs the server, and violin still has its own code.
+Both come from [violin-practice-system](https://github.com/eklavyamirani/violin-practice-system), where they have been in use. Violin's recordings are kept by this server since 2026-12-29. **No app's page uses this library yet**: violin's still has its own code.
 
 ## In a page
 
@@ -46,7 +46,7 @@ It needs all of these, and doesn't start without them:
 | `FILES_DIR` | the volume the files are kept on |
 | `FILES_COLLECTIONS` | what the app keeps: `{ "takes": { "types": ["audio/mp4"] } }` |
 
-Limits: 100 MiB a file, 5 GiB a person, and no uploads while the disk has less than 10 GiB free. Its image is `ghcr.io/eklavyamirani/platform-kit-files`, tagged by commit. Run one copy per volume: a person's changes are put in order in memory. `server/store.mjs` lists the requests and says how files lie on the disk.
+Limits: 100 MiB a file, 5 GiB a person, and no uploads while the disk has less than 10 GiB free. Its image is `ghcr.io/eklavyamirani/platform-kit-files`, tagged by commit; on the platform an app gets it with a component `kind: files`, which fills in these settings. Run one copy per volume: a person's changes are put in order in memory. `server/store.mjs` lists the requests and says how files lie on the disk.
 
 ## Limits to know about
 
