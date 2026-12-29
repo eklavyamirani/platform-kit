@@ -46,7 +46,7 @@ It needs all of these, and doesn't start without them:
 | `FILES_DIR` | the volume the files are kept on |
 | `FILES_COLLECTIONS` | what the app keeps: `{ "takes": { "types": ["audio/mp4"] } }` |
 
-Limits: 100 MiB a file, 5 GiB a person, and no uploads while the disk has less than 10 GiB free. Run one copy per volume: a person's changes are put in order in memory. `server/store.mjs` lists the requests and says how files lie on the disk.
+Limits: 100 MiB a file, 5 GiB a person, and no uploads while the disk has less than 10 GiB free. Its image is `ghcr.io/eklavyamirani/platform-kit-files`, tagged by commit. Run one copy per volume: a person's changes are put in order in memory. `server/store.mjs` lists the requests and says how files lie on the disk.
 
 ## Limits to know about
 
